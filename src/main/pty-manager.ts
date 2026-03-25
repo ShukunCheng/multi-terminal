@@ -13,8 +13,14 @@ export class PtyManager {
 
   getDefaultShell(): string {
     if (os.platform() === 'win32') {
-      // powershell.exe is always available on Windows
-      return 'powershell.exe'
+      // Prefer PowerShell 7 (pwsh) — it supports modern syntax like &&
+      // Fall back to old powershell.exe if pwsh isn't installed
+      try {
+        require('child_process').execSync('where pwsh.exe', { stdio: 'ignore' })
+        return 'pwsh.exe'
+      } catch {
+        return 'powershell.exe'
+      }
     }
     return process.env.SHELL || '/bin/bash'
   }

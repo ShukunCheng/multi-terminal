@@ -1,3 +1,20 @@
+/**
+ * UI styled after claude-esp (https://github.com/phiat/claude-esp)
+ *
+ * Color palette:
+ *   Background:  #1F2937 (dark slate)
+ *   Header/foot: #374151 (darker slate)
+ *   Border:      #4B5563 (gray border)
+ *   Text:        #F9FAFB (off-white)
+ *   Muted:       #6B7280 (dim gray)
+ *   Purple:      #7C3AED / #A78BFA (thinking, accents)
+ *   Green:       #10B981 / #6EE7B7 (active, success)
+ *   Yellow:      #F59E0B / #FCD34D (warnings, tools)
+ *   Blue:        #60A5FA (main agent)
+ *   Pink:        #F472B6 (sub-agents)
+ *   Red:         #EF4444 (errors)
+ */
+
 * {
   margin: 0;
   padding: 0;
@@ -10,11 +27,13 @@ body,
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #1e1e2e;
-  color: #cdd6f4;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  background: #1f2937;
+  color: #f9fafb;
+  font-family: 'Cascadia Code', 'Fira Code', 'JetBrains Mono', Consolas, monospace;
+  font-size: 13px;
 }
 
+/* ─── App layout: header, main content, footer ─── */
 .app {
   display: flex;
   flex-direction: column;
@@ -22,116 +41,301 @@ body,
   height: 100%;
 }
 
-/* ─── Tab Bar ─── */
-.tab-bar {
+/* ─── Header bar (like claude-esp top bar with toggle filters) ─── */
+.app-header {
   display: flex;
   align-items: center;
-  background: #181825;
-  height: 36px;
-  min-height: 36px;
-  padding: 0 4px;
+  gap: 12px;
+  padding: 4px 12px;
+  background: #374151;
+  border-bottom: 1px solid #4b5563;
+  min-height: 28px;
   -webkit-app-region: drag;
   user-select: none;
 }
 
-.tab-item {
+/* Toggle buttons in the header (like [Thinking] [Tools] [Output]) */
+.header-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  padding: 2px 6px;
+  border-radius: 3px;
+  transition: background 0.1s;
+}
+
+.header-toggle:hover {
+  background: #4b5563;
+}
+
+.header-toggle .toggle-check {
+  color: #10b981;
+}
+
+.header-toggle .toggle-label {
+  color: #d1d5db;
+}
+
+.header-toggle .toggle-key {
+  color: #6b7280;
+  font-size: 10px;
+}
+
+/* Session info on the right side of header */
+.header-info {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #6b7280;
+  font-size: 11px;
+  -webkit-app-region: no-drag;
+}
+
+/* ─── Main content: sidebar + terminal ─── */
+.app-main {
+  display: flex;
+  flex-direction: row;
+  flex: 1;
+  overflow: hidden;
+}
+
+/* ─── Sidebar (tree view like claude-esp left panel) ─── */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  width: 220px;
+  min-width: 220px;
+  height: 100%;
+  background: #1f2937;
+  border-right: 1px solid #4b5563;
+  user-select: none;
+  font-size: 12px;
+}
+
+.sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px 6px;
+}
+
+.sidebar-title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #6b7280;
+}
+
+.sidebar-count {
+  font-size: 10px;
+  color: #9ca3af;
+  background: #374151;
+  padding: 1px 6px;
+  border-radius: 8px;
+}
+
+/* Scrollable tree list */
+.sidebar-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 2px 0;
+}
+
+.sidebar-list::-webkit-scrollbar {
+  width: 3px;
+  background: transparent;
+}
+.sidebar-list::-webkit-scrollbar-thumb {
+  background: #4b5563;
+  border-radius: 3px;
+}
+.sidebar-list::-webkit-scrollbar-thumb:hover {
+  background: #6b7280;
+}
+
+/* ─── Sidebar tree items ─── */
+.sidebar-item {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 12px;
-  height: 28px;
-  border-radius: 6px;
+  padding: 3px 10px;
   cursor: pointer;
+  color: #d1d5db;
+  border-left: 2px solid transparent;
+  transition: background 0.1s;
+}
+
+.sidebar-item:hover {
+  background: #374151;
+}
+
+/* Active — highlighted background like claude-esp selected node */
+.sidebar-item.active {
+  background: #374151;
+  color: #f9fafb;
+  border-left-color: #7c3aed;
+}
+
+.sidebar-item.dead {
+  opacity: 0.4;
+}
+
+/* Drop target — blue glow when dragging over */
+.sidebar-item.drop-target {
+  background: rgba(96, 165, 250, 0.15);
+  border-left-color: #60a5fa;
+}
+
+/* Tree branch connectors (├─ └─) */
+.sidebar-item-branch {
+  color: #4b5563;
+  font-size: 11px;
+  flex-shrink: 0;
+  font-family: monospace;
+}
+
+/* Item icon — emoji-style like claude-esp */
+.sidebar-item-icon {
+  flex-shrink: 0;
   font-size: 12px;
-  color: #6c7086;
-  -webkit-app-region: no-drag;
-  transition:
-    background 0.15s,
-    color 0.15s;
 }
 
-.tab-item:hover {
-  background: #313244;
-  color: #cdd6f4;
-}
-
-.tab-item.active {
-  background: #313244;
-  color: #cdd6f4;
-}
-
-.tab-item.dead {
-  opacity: 0.5;
-}
-
-.tab-title {
-  max-width: 120px;
+/* Terminal name */
+.sidebar-item-name {
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.tab-close {
+/* Close button — only on hover */
+.sidebar-item-close {
   background: none;
   border: none;
-  color: inherit;
+  color: #6b7280;
   cursor: pointer;
-  font-size: 14px;
+  font-size: 13px;
   line-height: 1;
   padding: 0 2px;
-  border-radius: 3px;
-  opacity: 0.5;
+  border-radius: 2px;
+  opacity: 0;
+  transition: opacity 0.1s;
 }
 
-.tab-close:hover {
-  opacity: 1;
-  background: #45475a;
+.sidebar-item:hover .sidebar-item-close {
+  opacity: 0.6;
 }
 
-/* Action buttons group — split + new tab */
-.tab-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
+.sidebar-item-close:hover {
+  opacity: 1 !important;
+  background: #4b5563;
+  color: #f9fafb;
+}
+
+/* ─── Group entries ─── */
+.sidebar-group-arrow {
+  font-size: 8px;
+  transition: transform 0.15s;
+  color: #6b7280;
+  cursor: pointer;
+  padding: 2px;
+}
+
+.sidebar-group-arrow.expanded {
+  transform: rotate(90deg);
+}
+
+.sidebar-group-count {
+  font-size: 10px;
+  color: #9ca3af;
+  background: #374151;
+  padding: 1px 5px;
+  border-radius: 8px;
   margin-left: auto;
-  -webkit-app-region: no-drag;
+  flex-shrink: 0;
 }
 
-.tab-action-btn {
+/* Children indented with branch connectors */
+.sidebar-item.child {
+  padding-left: 24px;
+}
+
+/* ─── Context menu ─── */
+.sidebar-context-menu {
+  position: fixed;
+  background: #374151;
+  border: 1px solid #4b5563;
+  border-radius: 4px;
+  padding: 4px;
+  z-index: 100;
+  min-width: 120px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+
+.sidebar-context-menu button {
+  display: block;
+  width: 100%;
   background: none;
   border: none;
-  color: #6c7086;
+  color: #d1d5db;
+  font-size: 12px;
+  font-family: inherit;
+  padding: 5px 8px;
+  border-radius: 3px;
   cursor: pointer;
-  font-size: 14px;
-  padding: 4px 6px;
-  border-radius: 4px;
-  -webkit-app-region: no-drag;
+  text-align: left;
 }
 
-.tab-action-btn:hover {
-  color: #cdd6f4;
-  background: #313244;
+.sidebar-context-menu button:hover {
+  background: #4b5563;
+  color: #f9fafb;
 }
 
-.tab-action-btn:disabled {
+/* ─── Sidebar action buttons (bottom) ─── */
+.sidebar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  background: #1f2937;
+  border-top: 1px solid #4b5563;
+}
+
+.sidebar-action-btn {
+  background: none;
+  border: 1px solid #4b5563;
+  color: #d1d5db;
+  cursor: pointer;
+  font-size: 11px;
+  font-family: inherit;
+  padding: 3px 8px;
+  border-radius: 3px;
+  transition: background 0.1s;
+}
+
+.sidebar-action-btn:hover {
+  background: #374151;
+  color: #f9fafb;
+}
+
+.sidebar-action-btn:disabled {
   opacity: 0.3;
   cursor: default;
 }
 
-.tab-new {
-  background: none;
-  border: none;
-  color: #6c7086;
-  cursor: pointer;
-  font-size: 18px;
-  padding: 2px 8px;
-  border-radius: 6px;
-  -webkit-app-region: no-drag;
+.sidebar-action-btn.small {
+  padding: 3px 5px;
+  font-size: 12px;
 }
 
-.tab-new:hover {
-  color: #cdd6f4;
-  background: #313244;
+.sidebar-action-split {
+  display: flex;
+  gap: 3px;
 }
 
 /* ─── Terminal Area ─── */
@@ -139,34 +343,34 @@ body,
   flex: 1;
   position: relative;
   overflow: hidden;
+  /* Thin border around the terminal like claude-esp pane border */
+  border: 1px solid #4b5563;
+  border-radius: 2px;
+  margin: 2px 2px 0 0;
 }
 
-/* Each terminal pane — wraps an XTermInstance and handles drop zones */
 .terminal-pane-wrapper {
   position: relative;
   width: 100%;
   height: 100%;
-  /* Thin border to visually separate panes */
   border: 1px solid transparent;
 }
 
-/* Highlight the active pane with a subtle border so you know where your input goes */
+/* Active pane gets a purple border like claude-esp focused pane */
 .terminal-pane-wrapper.active {
-  border-color: #89b4fa33;
+  border-color: #7c3aed44;
 }
 
 /* ─── Drop Zone Overlays ─── */
-/* These appear when you drag a tab over a pane, showing where the split will happen */
 .drop-overlay {
   position: absolute;
-  background: rgba(137, 180, 250, 0.15);
-  border: 2px solid rgba(137, 180, 250, 0.4);
+  background: rgba(124, 58, 237, 0.12);
+  border: 2px solid rgba(124, 58, 237, 0.35);
   pointer-events: none;
   z-index: 10;
-  border-radius: 4px;
+  border-radius: 2px;
 }
 
-/* Left half of the pane */
 .drop-left {
   top: 4px;
   left: 4px;
@@ -174,7 +378,6 @@ body,
   bottom: 4px;
 }
 
-/* Right half of the pane */
 .drop-right {
   top: 4px;
   right: 4px;
@@ -182,7 +385,6 @@ body,
   bottom: 4px;
 }
 
-/* Top half of the pane */
 .drop-top {
   top: 4px;
   left: 4px;
@@ -190,7 +392,6 @@ body,
   height: calc(50% - 6px);
 }
 
-/* Bottom half of the pane */
 .drop-bottom {
   bottom: 4px;
   left: 4px;
@@ -198,14 +399,42 @@ body,
   height: calc(50% - 6px);
 }
 
-/* ─── Allotment overrides ─── */
-/* Make the resize handle (the bar between panes) a bit more visible */
+/* ─── Allotment sash (resize handle between panes) ─── */
 .split-view-view .sash-container .sash {
-  background: #45475a;
+  background: #4b5563;
 }
 
 .split-view-view .sash-container .sash:hover {
-  background: #89b4fa;
+  background: #7c3aed;
+}
+
+/* ─── Footer bar (keyboard shortcuts like claude-esp) ─── */
+.app-footer {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 3px 12px;
+  background: #374151;
+  border-top: 1px solid #4b5563;
+  min-height: 22px;
+  font-size: 11px;
+  color: #6b7280;
+  user-select: none;
+}
+
+.footer-shortcut {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.footer-key {
+  color: #9ca3af;
+  font-weight: 600;
+}
+
+.footer-desc {
+  color: #6b7280;
 }
 
 /* ─── Empty State ─── */
@@ -216,18 +445,20 @@ body,
   justify-content: center;
   height: 100%;
   gap: 12px;
-  color: #6c7086;
+  color: #6b7280;
 }
 
 .empty-state button {
-  padding: 8px 16px;
-  background: #313244;
-  color: #cdd6f4;
-  border: 1px solid #45475a;
-  border-radius: 6px;
+  padding: 6px 14px;
+  background: #374151;
+  color: #d1d5db;
+  border: 1px solid #4b5563;
+  border-radius: 4px;
+  font-family: inherit;
   cursor: pointer;
 }
 
 .empty-state button:hover {
-  background: #45475a;
+  background: #4b5563;
+  color: #f9fafb;
 }

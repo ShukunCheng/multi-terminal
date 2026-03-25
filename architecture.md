@@ -11,7 +11,7 @@ The app has 3 separate "zones" that talk to each other:
 ```
 ┌─────────────────────────────────────────────────┐
 │  RENDERER (React UI - what you see)             │
-│  - Tab bar, terminal display, sidebar           │
+│  - Sidebar (left), terminal panes (right)       │
 │  - Uses xterm.js to render terminal output      │
 │  - Zustand store manages tab state              │
 ├─────────────────────────────────────────────────┤
@@ -60,63 +60,81 @@ You type "ls" in the terminal
 ### Renderer (React UI)
 - `src/renderer/index.html` — HTML shell
 - `src/renderer/src/main.tsx` — React entry point
-- `src/renderer/src/App.tsx` — main layout: tab bar on top, terminal area below
-- `src/renderer/src/stores/tab-store.ts` — Zustand store: list of tabs, which is active, create/close/switch
-- `src/renderer/src/components/terminal/XTermInstance.tsx` — wraps xterm.js for one terminal (handles spawn, I/O, resize)
-- `src/renderer/src/components/terminal/TerminalTabBar.tsx` — the tab bar with + button
-- `src/renderer/src/styles/globals.css` — dark theme (Catppuccin Mocha colors)
-- `src/renderer/src/types/terminal.ts` — TypeScript type for a tab
+- `src/renderer/src/App.tsx` — main layout: sidebar on left, terminal panes on right
+- `src/renderer/src/stores/tab-store.ts` — Zustand store: layout tree + tab map, create/close/split
+- `src/renderer/src/components/terminal/XTermInstance.tsx` — borrows terminal DOM from the pool, handles resize
+- `src/renderer/src/components/layout/Sidebar.tsx` — left sidebar: terminal list, drag-to-merge, right-click context menu
+- `src/renderer/src/components/layout/PaneContainer.tsx` — renders layout tree as nested Allotment splits
+- `src/renderer/src/components/icons/Icons.tsx` — SVG icons (terminal, robot, folder, split, etc.)
+- `src/renderer/src/lib/terminal-pool.ts` — persistent xterm.js instance pool (terminals survive mount/unmount)
+- `src/renderer/src/styles/globals.css` — dark theme (claude-esp inspired)
+- `src/renderer/src/types/terminal.ts` — TypeScript type for a tab (includes isClaudeCode flag)
 - `src/renderer/src/types/electron.d.ts` — TypeScript type for window.electronAPI
 
-## Layout system (Phase 2)
+## Terminal pool (why terminals don't restart)
 
-Tabs can be split into panes using a **binary tree**:
+XTermInstance components mount and unmount when you switch entries or merge tabs.
+Without the pool, each unmount would destroy the terminal and each mount would spawn
+a new shell.
+
+The terminal pool solves this:
+1. xterm.js Terminal objects live in the pool permanently (not owned by React)
+2. Each terminal has a DOM div that xterm.js renders into
+3. When XTermInstance mounts → it moves the terminal's div into its container
+4. When XTermInstance unmounts → the div moves back to a hidden holding area
+5. The Terminal and PTY keep running the whole time — no restart
+6. Only `destroyTerminal()` (called on tab close) actually kills the shell
+
+## Sidebar + entry model
+
+The sidebar shows a list of "entries". Each entry is either:
+- **Single**: one terminal, shown fullscreen when selected
+- **Group**: multiple terminals merged into split panes
 
 ```
-Single terminal:        After splitting:          After splitting again:
-┌──────────┐            ┌─────┬─────┐            ┌─────┬─────┐
-│          │            │     │     │            │     │  B  │
-│    A     │     →      │  A  │  B  │     →      │  A  ├─────┤
-│          │            │     │     │            │     │  C  │
-└──────────┘            └─────┴─────┘            └─────┴─────┘
+Sidebar:                    Terminal area:
 
-Tree: Leaf(A)           Tree: Split(             Tree: Split(
-                          left: Leaf(A)            left: Leaf(A)
-                          right: Leaf(B)           right: Split(
-                        )                            left: Leaf(B)
-                                                     right: Leaf(C)
-                                                   )
-                                                 )
+Three separate terminals:
+┌──────────┐               ┌──────────────────┐
+│ pwsh #1  │  ← click →    │ pwsh #1 (full)   │
+│ pwsh #2  │               └──────────────────┘
+│ pwsh #3  │
+
+After dragging #2 onto #1 to merge:
+┌──────────┐               ┌────────┬─────────┐
+│ ▼ Group  │  ← click →    │ pwsh#1 │ pwsh#2  │
+│   pwsh#1 │               └────────┴─────────┘
+│   pwsh#2 │
+│ pwsh #3  │
 ```
 
-The **Allotment** library renders each split as a resizable container.
-User drags a tab to an edge of another pane → creates a new split.
+### How merging works
+1. User drags a sidebar entry onto another entry
+2. `mergeEntries()` is called in the store
+3. Both entries' terminals are combined into a group with a split layout
+4. The dragged entry is removed, the target becomes the group
+5. If a group has only 1 terminal left (after closing), it converts back to a single
 
-### Layout files (Phase 2 — implemented)
-- `src/renderer/src/lib/layout-tree.ts` — tree data structure and operations (split, remove, find)
-- `src/renderer/src/components/layout/PaneContainer.tsx` — renders the tree recursively using Allotment, handles drag-drop split zones
-- `src/renderer/src/stores/tab-store.ts` — uses layout tree + Map of tabs (not a flat array anymore)
+### How the data flows
+- `entries[]` — ordered list of sidebar entries (what you see)
+- `tabs: Map` — metadata for every terminal (title, pid, shell, alive)
+- `activeEntryId` — which entry is currently shown in the terminal area
+- Each group entry has its own `layout: LayoutNode` binary tree for split panes
+- Single entries don't need a layout — they just show one terminal fullscreen
 
-### How splitting works
-1. User clicks the split button (or drags a tab to a pane edge)
-2. `splitTerminal()` in the store is called
-3. It finds the pane in the layout tree, creates a new terminal, and replaces the leaf with a split node
-4. PaneContainer re-renders: the split node becomes an `<Allotment>` with two child `<PaneContainer>`s
-5. Each child renders its own `<XTermInstance>` which spawns a real shell process
-
-### How closing a pane works
-1. User clicks the close button on a tab
-2. `closeTab()` finds the pane in the tree, removes it
-3. The surviving sibling node takes over the parent split's spot in the tree
-4. The shell process is killed
+### Key files
+- `src/renderer/src/stores/tab-store.ts` — entry model, merge/split/close logic
+- `src/renderer/src/components/layout/Sidebar.tsx` — sidebar UI with drag-to-merge, group tree, context menu
+- `src/renderer/src/components/layout/PaneContainer.tsx` — renders a group's layout tree as split panes
+- `src/renderer/src/lib/layout-tree.ts` — binary tree operations (split, remove, find)
 
 ### Keyboard shortcuts
-- `Ctrl+T` — new terminal (splits the active pane to the right)
+- `Ctrl+B` — toggle sidebar
+- `Ctrl+T` — new terminal (own sidebar entry)
 - `Ctrl+W` — close active terminal
-- `Ctrl+\` — split active pane to the right
-- `Ctrl+-` — split active pane downward
+- `Ctrl+\` — split right within current entry (converts single to group)
+- `Ctrl+-` — split down within current entry
 
-### Drag-to-split
-- Tabs in the tab bar are draggable
-- Dragging over a pane shows blue overlay on the closest edge
-- Dropping creates a split in that direction
+### Right-click context menu
+- On a single entry: Close
+- On a group child: Unmerge (pull out to own entry), Close

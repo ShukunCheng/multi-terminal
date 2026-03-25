@@ -1,225 +1,393 @@
 /**
- * Tab Store — manages all terminal tabs and how they're arranged on screen.
+ * Tab Store — manages terminals and how they're organized.
  *
- * Two main things this store tracks:
- * 1. "tabs" — a map of all terminal tabs (their title, pid, alive status, etc.)
- * 2. "layout" — a tree describing how panes are split on screen
+ * KEY CONCEPT: The sidebar shows "entries". Each entry is either:
+ *   - A single terminal (one terminal takes full screen)
+ *   - A group (multiple terminals merged into split panes)
  *
- * When you create a new tab, it gets added to both the tabs map and the layout tree.
- * When you split a pane, a new tab is created and the layout tree splits that pane in two.
- * When you close a tab, it's removed from both and the surviving sibling takes over the space.
+ * How it works:
+ *   1. Click "+ New" → creates a new single terminal entry in the sidebar
+ *   2. Click an entry → the terminal area shows that entry's content
+ *   3. Drag one entry onto another → they merge into a group with split panes
+ *   4. The group shows as a collapsible tree in the sidebar:
+ *        ▼ Group
+ *          pwsh #1
+ *          pwsh #2
+ *
+ * Data model:
+ *   - tabs: Map of all terminal metadata (title, pid, shell, alive)
+ *   - entries: Ordered list of sidebar entries (single or group)
+ *   - activeEntryId: Which entry is currently shown in the terminal area
  */
 
 import { create } from 'zustand'
 import type { TerminalTab } from '../types/terminal'
+import { destroyTerminal } from '../lib/terminal-pool'
 import {
   LayoutNode,
   createLeaf,
   splitPane,
   removePane,
-  getFirstLeaf,
   getAllTerminalIds,
   findPaneIdForTerminal
 } from '../lib/layout-tree'
 
-// Simple counter to generate unique terminal IDs like "term-1711234567890-1"
-let counter = 0
-function generateId(): string {
-  return `term-${Date.now()}-${++counter}`
+// ID counters
+let termCounter = 0
+function generateTermId(): string {
+  return `term-${Date.now()}-${++termCounter}`
 }
 
+let entryCounter = 0
+function generateEntryId(): string {
+  return `entry-${Date.now()}-${++entryCounter}`
+}
+
+// A single terminal — shows one terminal fullscreen
+interface SingleEntry {
+  kind: 'single'
+  id: string
+  terminalId: string
+}
+
+// A group of merged terminals — shows split panes
+interface GroupEntry {
+  kind: 'group'
+  id: string
+  label: string
+  layout: LayoutNode // binary tree of how terminals are split
+}
+
+type SidebarEntry = SingleEntry | GroupEntry
+
 interface TabState {
-  // All terminals, keyed by their ID
+  // All terminal metadata, keyed by terminal ID
   tabs: Map<string, TerminalTab>
-  // The layout tree (null = no terminals open)
-  layout: LayoutNode | null
-  // Which terminal is currently focused (receives keyboard input)
-  activeTabId: string | null
+  // Ordered list of sidebar entries (what you see in the sidebar)
+  entries: SidebarEntry[]
+  // Which entry is currently visible in the terminal area
+  activeEntryId: string | null
 
-  // Actions
+  // Create a new standalone terminal (appears as a new sidebar entry)
   createTab: () => string
-  closeTab: (id: string) => void
-  setActiveTab: (id: string) => void
-  updateTab: (id: string, updates: Partial<TerminalTab>) => void
+  // Close a terminal — removes it from its entry, cleans up empty entries
+  closeTab: (terminalId: string) => void
+  // Switch the terminal area to show a different entry
+  setActiveEntry: (entryId: string) => void
+  // Update terminal metadata (called when shell starts or exits)
+  updateTab: (terminalId: string, updates: Partial<TerminalTab>) => void
+  // Merge two sidebar entries into a group (drag one onto another)
+  mergeEntries: (
+    draggedEntryId: string,
+    targetEntryId: string,
+    direction: 'horizontal' | 'vertical'
+  ) => void
+  // Split within a group — add a new terminal next to an existing one
+  splitInGroup: (
+    entryId: string,
+    terminalId: string,
+    direction: 'horizontal' | 'vertical'
+  ) => string | null
+  // Remove a terminal from a group (unmerge)
+  removeFromGroup: (entryId: string, terminalId: string) => void
 
-  // Split a pane: creates a new terminal next to the given terminal
-  // direction: 'horizontal' = side by side, 'vertical' = stacked
-  splitTerminal: (terminalId: string, direction: 'horizontal' | 'vertical') => string | null
-
-  // Get all tabs as an array (for rendering tab bar)
-  getTabList: () => TerminalTab[]
+  // Helpers
+  getActiveEntry: () => SidebarEntry | null
+  getEntryForTerminal: (terminalId: string) => SidebarEntry | null
 }
 
 export const useTabStore = create<TabState>((set, get) => ({
   tabs: new Map(),
-  layout: null,
-  activeTabId: null,
+  entries: [],
+  activeEntryId: null,
 
   /**
-   * Create a new terminal tab.
-   * If there's no layout yet, this becomes the single root pane.
-   * If there IS a layout, the new tab replaces the current layout as a new root
-   * (or you can use splitTerminal to add it as a split instead).
+   * Create a new terminal. It gets its own sidebar entry (single mode).
    */
   createTab: () => {
-    const id = generateId()
+    const termId = generateTermId()
+    const entryId = generateEntryId()
+
     const tab: TerminalTab = {
-      id,
+      id: termId,
       title: 'Terminal',
       pid: 0,
       shell: '',
-      isAlive: true
+      isAlive: true,
+      isClaudeCode: false
+    }
+
+    const entry: SingleEntry = {
+      kind: 'single',
+      id: entryId,
+      terminalId: termId
     }
 
     set((state) => {
       const newTabs = new Map(state.tabs)
-      newTabs.set(id, tab)
-
-      // If no layout exists, create a single pane for this terminal
-      // If layout exists, just add the tab to the map
-      // (the UI will need to call splitTerminal or we add it as a new root)
-      let newLayout = state.layout
-      if (!newLayout) {
-        newLayout = createLeaf(id)
-      } else {
-        // Find the currently active pane and split it to add the new terminal
-        const activePaneId = state.activeTabId
-          ? findPaneIdForTerminal(newLayout, state.activeTabId)
-          : null
-
-        if (activePaneId) {
-          const result = splitPane(newLayout, activePaneId, 'horizontal', id)
-          newLayout = result.root
-        } else {
-          // Fallback: if we can't find the active pane, just create a leaf
-          // This shouldn't normally happen
-          newLayout = createLeaf(id)
-        }
-      }
-
+      newTabs.set(termId, tab)
       return {
         tabs: newTabs,
-        layout: newLayout,
-        activeTabId: id
+        entries: [...state.entries, entry],
+        activeEntryId: entryId
       }
     })
-    return id
+
+    return termId
   },
 
   /**
-   * Close a terminal tab.
-   * Kills the shell process, removes the tab, and updates the layout tree
-   * so the surviving sibling takes over the space.
+   * Close a terminal. If it's in a single entry, remove the entry.
+   * If it's in a group, remove it from the group layout.
+   * If the group has only one terminal left, convert it back to a single entry.
    */
-  closeTab: (id) => {
-    const { tabs, layout, activeTabId } = get()
-    if (!layout) return
+  closeTab: (terminalId) => {
+    const { tabs, entries, activeEntryId } = get()
 
-    // Find the pane that holds this terminal
-    const paneId = findPaneIdForTerminal(layout, id)
-    if (!paneId) return
+    // Kill the shell process and clean up the xterm.js instance from the pool
+    destroyTerminal(terminalId)
+    window.electronAPI.pty.kill(terminalId)
 
-    // Remove the pane from the layout tree
-    const newLayout = removePane(layout, paneId)
-
-    // Remove the tab from our map
+    // Remove from tabs map
     const newTabs = new Map(tabs)
-    newTabs.delete(id)
+    newTabs.delete(terminalId)
 
-    // If we just closed the active tab, pick a new one
-    let newActiveId = activeTabId
-    if (activeTabId === id) {
-      if (newLayout) {
-        // Pick the first terminal in the remaining tree
-        const firstLeaf = getFirstLeaf(newLayout)
-        newActiveId = firstLeaf.terminalId
+    let newEntries = entries
+    let newActiveId = activeEntryId
+
+    // Find which entry contains this terminal
+    const entryIdx = entries.findIndex((e) => {
+      if (e.kind === 'single') return e.terminalId === terminalId
+      return getAllTerminalIds(e.layout).includes(terminalId)
+    })
+
+    if (entryIdx === -1) return
+
+    const entry = entries[entryIdx]
+
+    if (entry.kind === 'single') {
+      // Remove the entire entry
+      newEntries = entries.filter((_, i) => i !== entryIdx)
+
+      // If we removed the active entry, switch to a neighbor
+      if (activeEntryId === entry.id) {
+        if (newEntries.length > 0) {
+          const nextIdx = Math.min(entryIdx, newEntries.length - 1)
+          newActiveId = newEntries[nextIdx].id
+        } else {
+          newActiveId = null
+        }
+      }
+    } else {
+      // It's a group — remove the terminal from the layout tree
+      const paneId = findPaneIdForTerminal(entry.layout, terminalId)
+      if (!paneId) return
+
+      const newLayout = removePane(entry.layout, paneId)
+
+      if (!newLayout) {
+        // Group is now empty — remove the entry
+        newEntries = entries.filter((_, i) => i !== entryIdx)
+        if (activeEntryId === entry.id) {
+          newActiveId =
+            newEntries.length > 0 ? newEntries[Math.min(entryIdx, newEntries.length - 1)].id : null
+        }
       } else {
-        newActiveId = null
+        // Check if group is down to one terminal — convert back to single
+        const remainingIds = getAllTerminalIds(newLayout)
+        if (remainingIds.length === 1) {
+          const singleEntry: SingleEntry = {
+            kind: 'single',
+            id: entry.id, // keep the same entry ID
+            terminalId: remainingIds[0]
+          }
+          newEntries = entries.map((e, i) => (i === entryIdx ? singleEntry : e))
+        } else {
+          // Update the group's layout
+          const updatedGroup: GroupEntry = { ...entry, layout: newLayout }
+          newEntries = entries.map((e, i) => (i === entryIdx ? updatedGroup : e))
+        }
       }
     }
 
-    // Kill the actual shell process
-    window.electronAPI.pty.kill(id)
-
-    set({ tabs: newTabs, layout: newLayout, activeTabId: newActiveId })
+    set({ tabs: newTabs, entries: newEntries, activeEntryId: newActiveId })
   },
 
   /**
-   * Switch focus to a different terminal.
+   * Switch which entry is shown in the terminal area.
    */
-  setActiveTab: (id) => {
-    set({ activeTabId: id })
+  setActiveEntry: (entryId) => {
+    set({ activeEntryId: entryId })
   },
 
   /**
-   * Update a tab's metadata (title, pid, shell name, alive status).
-   * Called by XTermInstance after the shell process starts or exits.
+   * Update a terminal's metadata (title, pid, shell, isAlive).
    */
-  updateTab: (id, updates) => {
+  updateTab: (terminalId, updates) => {
     set((state) => {
       const newTabs = new Map(state.tabs)
-      const existing = newTabs.get(id)
+      const existing = newTabs.get(terminalId)
       if (existing) {
-        newTabs.set(id, { ...existing, ...updates })
+        newTabs.set(terminalId, { ...existing, ...updates })
       }
       return { tabs: newTabs }
     })
   },
 
   /**
-   * Split a pane that contains the given terminal.
-   * Creates a new terminal next to it.
+   * Merge two sidebar entries into a group.
+   * Called when you drag one sidebar item onto another.
    *
-   * direction:
-   *   'horizontal' → original on left, new on right
-   *   'vertical'   → original on top, new on bottom
-   *
-   * Returns the new terminal's ID, or null if the split failed.
+   * The result is a group entry with a split layout containing
+   * all terminals from both entries.
    */
-  splitTerminal: (terminalId, direction) => {
-    const { layout } = get()
-    if (!layout) return null
+  mergeEntries: (draggedEntryId, targetEntryId, direction) => {
+    const { entries } = get()
 
-    // Find which pane holds this terminal
-    const paneId = findPaneIdForTerminal(layout, terminalId)
-    if (!paneId) return null
+    const draggedIdx = entries.findIndex((e) => e.id === draggedEntryId)
+    const targetIdx = entries.findIndex((e) => e.id === targetEntryId)
+    if (draggedIdx === -1 || targetIdx === -1 || draggedIdx === targetIdx) return
 
-    // Create a new terminal
-    const newId = generateId()
-    const newTab: TerminalTab = {
-      id: newId,
-      title: 'Terminal',
-      pid: 0,
-      shell: '',
-      isAlive: true
+    const dragged = entries[draggedIdx]
+    const target = entries[targetIdx]
+
+    // Get layout nodes for both entries
+    const draggedLayout: LayoutNode =
+      dragged.kind === 'single' ? createLeaf(dragged.terminalId) : dragged.layout
+    const targetLayout: LayoutNode =
+      target.kind === 'single' ? createLeaf(target.terminalId) : target.layout
+
+    // Create a new group with both layouts merged
+    const groupEntry: GroupEntry = {
+      kind: 'group',
+      id: target.id, // keep the target's ID (it stays in place)
+      label: 'Group',
+      layout: {
+        type: 'split',
+        id: `split-${Date.now()}`,
+        direction,
+        first: targetLayout,
+        second: draggedLayout
+      }
     }
 
-    // Split the pane in the layout tree
-    const result = splitPane(layout, paneId, direction, newId)
+    // Replace the target with the group, remove the dragged entry
+    const newEntries = entries
+      .map((e) => (e.id === target.id ? groupEntry : e))
+      .filter((e) => e.id !== dragged.id)
 
-    set((state) => {
-      const newTabs = new Map(state.tabs)
-      newTabs.set(newId, newTab)
-      return {
-        tabs: newTabs,
-        layout: result.root,
-        activeTabId: newId
-      }
-    })
-
-    return newId
+    set({ entries: newEntries, activeEntryId: groupEntry.id })
   },
 
   /**
-   * Get all tabs as a flat array (for rendering the tab bar).
-   * Returns them in the order they appear in the layout tree (left-to-right, top-to-bottom).
+   * Split within a group — add a new terminal next to an existing one.
    */
-  getTabList: () => {
-    const { tabs, layout } = get()
-    if (!layout) return []
+  splitInGroup: (entryId, terminalId, direction) => {
+    const { entries } = get()
+    const entryIdx = entries.findIndex((e) => e.id === entryId)
+    if (entryIdx === -1) return null
 
-    // Get terminal IDs in tree order
-    const orderedIds = getAllTerminalIds(layout)
-    return orderedIds.map((id) => tabs.get(id)).filter((t): t is TerminalTab => t !== undefined)
+    const entry = entries[entryIdx]
+
+    // Get the current layout (single = just a leaf, group = existing tree)
+    const currentLayout: LayoutNode =
+      entry.kind === 'single' ? createLeaf(entry.terminalId) : entry.layout
+
+    const paneId = findPaneIdForTerminal(currentLayout, terminalId)
+    if (!paneId) return null
+
+    // Create new terminal
+    const newTermId = generateTermId()
+    const newTab: TerminalTab = {
+      id: newTermId,
+      title: 'Terminal',
+      pid: 0,
+      shell: '',
+      isAlive: true,
+      isClaudeCode: false
+    }
+
+    // Split the layout
+    const result = splitPane(currentLayout, paneId, direction, newTermId)
+
+    // Convert to a group entry (or update existing group)
+    const groupEntry: GroupEntry = {
+      kind: 'group',
+      id: entry.id,
+      label: entry.kind === 'group' ? entry.label : 'Group',
+      layout: result.root
+    }
+
+    set((state) => {
+      const newTabs = new Map(state.tabs)
+      newTabs.set(newTermId, newTab)
+      const newEntries = state.entries.map((e, i) => (i === entryIdx ? groupEntry : e))
+      return { tabs: newTabs, entries: newEntries }
+    })
+
+    return newTermId
+  },
+
+  /**
+   * Remove a terminal from a group and put it back as its own sidebar entry.
+   */
+  removeFromGroup: (entryId, terminalId) => {
+    const { entries } = get()
+    const entryIdx = entries.findIndex((e) => e.id === entryId)
+    if (entryIdx === -1) return
+
+    const entry = entries[entryIdx]
+    if (entry.kind !== 'group') return
+
+    const paneId = findPaneIdForTerminal(entry.layout, terminalId)
+    if (!paneId) return
+
+    const newLayout = removePane(entry.layout, paneId)
+
+    // Create a new single entry for the removed terminal
+    const newSingle: SingleEntry = {
+      kind: 'single',
+      id: generateEntryId(),
+      terminalId
+    }
+
+    let newEntries: SidebarEntry[]
+
+    if (!newLayout) {
+      // Group is now empty — replace with nothing, add the single
+      newEntries = [...entries.filter((_, i) => i !== entryIdx), newSingle]
+    } else {
+      const remainingIds = getAllTerminalIds(newLayout)
+      if (remainingIds.length === 1) {
+        // Group is down to 1 — convert back to single
+        const singleEntry: SingleEntry = {
+          kind: 'single',
+          id: entry.id,
+          terminalId: remainingIds[0]
+        }
+        newEntries = [...entries.map((e, i) => (i === entryIdx ? singleEntry : e)), newSingle]
+      } else {
+        // Update the group layout
+        const updatedGroup: GroupEntry = { ...entry, layout: newLayout }
+        newEntries = [...entries.map((e, i) => (i === entryIdx ? updatedGroup : e)), newSingle]
+      }
+    }
+
+    set({ entries: newEntries, activeEntryId: newSingle.id })
+  },
+
+  getActiveEntry: () => {
+    const { entries, activeEntryId } = get()
+    return entries.find((e) => e.id === activeEntryId) || null
+  },
+
+  getEntryForTerminal: (terminalId) => {
+    const { entries } = get()
+    return (
+      entries.find((e) => {
+        if (e.kind === 'single') return e.terminalId === terminalId
+        return getAllTerminalIds(e.layout).includes(terminalId)
+      }) || null
+    )
   }
 }))
